@@ -2,6 +2,8 @@
 
 Site estático (HTML + CSS + JavaScript puro, sem dependências) para acompanhar a graduação:
 
+🔗 **Acesse o planejador online:** https://luotavios.github.io/farmaflow-ufrj/
+
 - marcar disciplinas como **pendente / cursando / concluída**;
 - ver detalhes (créditos, carga horária, **pré e co-requisitos**, o que cada disciplina libera);
 - **planejar os próximos períodos**, com validação de requisitos e limite de créditos por período;
@@ -46,10 +48,10 @@ Os totais do arquivo foram conferidos contra esses valores.
 
 ## Publicar no GitHub Pages
 
-1. Crie um repositório público (ex.: `planejador-farmacia-ufrj`).
+1. Crie um repositório público (`farmaflow-ufrj`).
 2. Envie os 5 arquivos para a raiz (**Add file → Upload files**).
 3. Em **Settings → Pages**, escolha **Deploy from a branch**, branch `main`, pasta `/ (root)`.
-4. Aguarde alguns minutos: `https://SEU-USUARIO.github.io/planejador-farmacia-ufrj/`.
+4. Aguarde alguns minutos: `https://luotavios.github.io/farmaflow-ufrj/`.
 
 Para testar localmente, abra o `index.html` no navegador.
 
@@ -60,20 +62,3 @@ Edite `curriculo.js` (e troque o `id`, para o progresso salvo não se misturar).
 ```js
 d("FFW231", "Farmácia Clínica", 3, 2, 30, "obrigatoria", ["FFW111", "CFF122"])
 //  código   nome               período créd. horas categoria  pré-requisitos
-```
-
-Campos opcionais no último argumento: `grupo` (escolha restrita), `acumulativo: true` (horas cumpridas aos poucos), `eixo` e `obs`. Em vez de período numérico, passe um texto para criar uma coluna própria na grade. As `categorias` podem ter `exigencia` (total exigido, para optativas) e os `grupos` definem quanto é exigido de cada escolha restrita.
-
-## Regras do planejamento
-
-- "Período +1" é o próximo período após o atual; disciplinas "cursando" contam como período atual.
-- **Pré-requisito**: precisa estar concluído, cursando ou planejado em período anterior.
-- **Co-requisito**: pode estar no mesmo período, em período anterior ou já concluído.
-- Avisos em vermelho aparecem quando há requisito faltando ou o total de créditos passa do limite (padrão 26, o maior período da matriz; editável).
-
-## Ideias para evoluir
-
-- Seletor de curso/matriz (incluindo a matriz 2011) e contribuições via Pull Request.
-- Cálculo de CR com notas.
-- PWA (instalável no celular, funciona offline).
-- Grafo de dependências com Mermaid ou vis-network.
