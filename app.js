@@ -1,0 +1,693 @@
+(function () {
+  "use strict";
+
+  var C = window.CURRICULO;
+  var KEY = "planejador-curricular:" + C.id;
+  var STATUS = ["pendente", "cursando", "concluida"];
+  var ROTULO = { pendente: "Pendente", cursando: "Cursando", concluida: "Concluída" };
+  var MAX_PLANO = 12;
+
+  var CATEGORIAS = C.categorias;
+  var catNome = {};
+  CATEGORIAS.forEach(function (c) { catNome[c.id] = c.nome; });
+
+  var porCodigo = {};
+  C.disciplinas.forEach(function (d) { porCodigo[d.codigo] = d; });
+
+  var estado = carregar();
+
+  /* ---------- ícones (traços simples, sem dependências) ---------- */
+  var ICONES = {
+    logo: '<path d="M12 5v14M5 12h14"/>',
+    painel: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+    grade: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
+    plano: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    horas: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    config: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    download: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/>',
+    upload: '<path d="M12 15V3m0 0L8 7m4-4l4 4M4 21h16"/>',
+    trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    x: '<path d="M18 6L6 18M6 6l12 12"/>',
+    check: '<path d="M20 6L9 17l-5-5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    livro: '<path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 19V5"/>'
+  };
+  function ic(nome) {
+    return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + (ICONES[nome] || "") + "</svg>";
+  }
+
+  /* ---------- utilidades ---------- */
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function soma(lista, campo) { return lista.reduce(function (t, d) { return t + d[campo]; }, 0); }
+  function $(id) { return document.getElementById(id); }
+  function pct(a, b) { return b ? Math.round((a / b) * 100) : 0; }
+  function isAcum(d) { return !!d.acumulativo; }
+  function arred(n) { return Math.round(n); }
+
+  /* ---------- estado e armazenamento ---------- */
+  function estadoVazio() {
+    return { status: {}, plano: {}, horas: {}, limite: C.limiteCreditosPeriodo || 28, nome: "" };
+  }
+  function normalizar(e) {
+    var r = estadoVazio();
+    if (!e || typeof e !== "object") return r;
+    Object.keys(e.status || {}).forEach(function (k) {
+      var d = porCodigo[k];
+      if (d && !isAcum(d) && STATUS.indexOf(e.status[k]) > 0) r.status[k] = e.status[k];
+    });
+    Object.keys(e.horas || {}).forEach(function (k) {
+      var d = porCodigo[k], h = Number(e.horas[k]);
+      if (d && isAcum(d) && h > 0) r.horas[k] = Math.min(Math.round(h), d.carga_horaria);
+    });
+    Object.keys(e.plano || {}).forEach(function (k) {
+      var n = e.plano[k], d = porCodigo[k];
+      if (d && !isAcum(d) && !r.status[k] && Number.isInteger(n) && n >= 1 && n <= MAX_PLANO) r.plano[k] = n;
+    });
+    var l = Number(e.limite);
+    if (l > 0 && l <= 80) r.limite = l;
+    if (typeof e.nome === "string") r.nome = e.nome.slice(0, 40);
+    return r;
+  }
+  function carregar() {
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (raw) return normalizar(JSON.parse(raw));
+    } catch (_) { /* ignora */ }
+    return estadoVazio();
+  }
+  function salvar() {
+    try { localStorage.setItem(KEY, JSON.stringify(estado)); } catch (_) { /* ignora */ }
+  }
+
+  // Disciplinas acumulativas (extensão, complementares) têm status derivado das horas.
+  function status(cod) {
+    var d = porCodigo[cod];
+    if (d && isAcum(d)) {
+      var h = estado.horas[cod] || 0;
+      return h >= d.carga_horaria ? "concluida" : (h > 0 ? "cursando" : "pendente");
+    }
+    return estado.status[cod] || "pendente";
+  }
+  function fracao(d) {
+    if (isAcum(d)) return Math.min(1, (estado.horas[d.codigo] || 0) / d.carga_horaria);
+    return status(d.codigo) === "concluida" ? 1 : 0;
+  }
+  function fracaoProjecao(d) {
+    if (isAcum(d)) return fracao(d);
+    return (status(d.codigo) !== "pendente" || estado.plano[d.codigo]) ? 1 : 0;
+  }
+  function setStatus(cod, s) {
+    if (isAcum(porCodigo[cod])) return;
+    if (s === "pendente") delete estado.status[cod];
+    else { estado.status[cod] = s; delete estado.plano[cod]; }
+    salvar();
+    renderTudo();
+  }
+  function setHoras(cod, v) {
+    var d = porCodigo[cod];
+    if (!d || !isAcum(d)) return;
+    var h = Math.max(0, Math.min(d.carga_horaria, Math.round(Number(v) || 0)));
+    if (h) estado.horas[cod] = h; else delete estado.horas[cod];
+    salvar();
+    renderTudo();
+    if ($("modal").open) abrirDetalhes(cod);
+  }
+  function setPlano(cod, n) {
+    if (!n) delete estado.plano[cod];
+    else estado.plano[cod] = n;
+    salvar();
+    renderTudo();
+  }
+
+  /* ---------- regras de requisitos ----------
+   * Índice efetivo na linha do tempo: concluída = -1, cursando = 0, planejada = n, senão infinito.
+   * Pré-requisito: índice MENOR que o período da disciplina.
+   * Co-requisito: índice MENOR OU IGUAL ao período da disciplina.
+   * "Posso cursar agora?" usa n = 0.
+   */
+  function indice(cod) {
+    var s = status(cod);
+    if (s === "concluida") return -1;
+    if (s === "cursando") return 0;
+    if (estado.plano[cod]) return estado.plano[cod];
+    return Infinity;
+  }
+  function nomeCurto(cod) {
+    var d = porCodigo[cod];
+    return d ? d.nome + " (" + cod + ")" : cod;
+  }
+  function problemas(d, n) {
+    var lista = [];
+    (d.prerequisitos || []).forEach(function (p) {
+      if (!(indice(p) < n)) lista.push("Pré-requisito pendente: " + nomeCurto(p));
+    });
+    (d.corequisitos || []).forEach(function (c) {
+      if (!(indice(c) <= n)) lista.push("Co-requisito deve ser cursado junto ou antes: " + nomeCurto(c));
+    });
+    return lista;
+  }
+
+  /* ---------- cálculos ----------
+   * fr(d) devolve a fração (0 a 1) do componente considerada cumprida.
+   * Categorias com "exigencia" usam o total exigido; as demais somam os componentes,
+   * contando de cada "grupo" de escolha restrita apenas o exigido (uma opção).
+   */
+  function calcular(fr) {
+    var res = { cats: [], exigC: 0, exigH: 0, feitoC: 0, feitoH: 0 };
+    CATEGORIAS.forEach(function (cat) {
+      var itens = C.disciplinas.filter(function (d) { return d.categoria === cat.id; });
+      if (!itens.length) return;
+      var exC = 0, exH = 0, fC = 0, fH = 0;
+      if (cat.exigencia) {
+        exC = cat.exigencia.creditos; exH = cat.exigencia.horas;
+        itens.forEach(function (d) { var f = fr(d); fC += d.creditos * f; fH += d.carga_horaria * f; });
+        fC = Math.min(fC, exC); fH = Math.min(fH, exH);
+      } else {
+        var grupos = {};
+        itens.forEach(function (d) {
+          var f = fr(d);
+          if (d.grupo) {
+            var g = grupos[d.grupo] || (grupos[d.grupo] = { c: 0, h: 0 });
+            g.c += d.creditos * f; g.h += d.carga_horaria * f;
+          } else {
+            exC += d.creditos; exH += d.carga_horaria;
+            fC += d.creditos * f; fH += d.carga_horaria * f;
+          }
+        });
+        Object.keys(grupos).forEach(function (k) {
+          var req = C.grupos[k];
+          exC += req.creditos; exH += req.horas;
+          fC += Math.min(grupos[k].c, req.creditos);
+          fH += Math.min(grupos[k].h, req.horas);
+        });
+      }
+      res.cats.push({ id: cat.id, nome: cat.nome, exigC: exC, exigH: exH, feitoC: fC, feitoH: fH });
+      res.exigC += exC; res.exigH += exH; res.feitoC += fC; res.feitoH += fH;
+    });
+    return res;
+  }
+  function emAndamento() {
+    return C.disciplinas.filter(function (d) { return !isAcum(d) && status(d.codigo) === "cursando"; });
+  }
+
+  /* ---------- peças de interface ---------- */
+  function cabecalho(titulo, sub, acoes) {
+    return '<div class="page-head"><div><h1>' + titulo + "</h1>" +
+      (sub ? '<p class="sub">' + esc(sub) + "</p>" : "") + "</div>" +
+      '<div class="head-acoes">' + (acoes || "") + "</div></div>";
+  }
+  function miniProgresso() {
+    var c = calcular(fracao);
+    return '<span class="pill"><strong>' + pct(c.feitoH, c.exigH) + "%</strong> concluído · " +
+      arred(c.feitoH) + " / " + c.exigH + " h</span>";
+  }
+  function irPara(rota, rotulo, primario) {
+    return '<button type="button" class="btn' + (primario ? " primario" : "") + '" data-go="' + rota + '">' + rotulo + "</button>";
+  }
+  function controleHoras(d) {
+    return '<label class="horas">Horas: <input type="number" min="0" max="' + d.carga_horaria +
+      '" value="' + (estado.horas[d.codigo] || 0) + '" data-acao="horas" data-codigo="' + esc(d.codigo) +
+      '" aria-label="Horas cumpridas de ' + esc(d.nome) + '"> / ' + d.carga_horaria + "</label>";
+  }
+  function saudacao() {
+    var h = new Date().getHours();
+    var s = h < 12 ? "Bom dia" : (h < 18 ? "Boa tarde" : "Boa noite");
+    return s + (estado.nome ? ", " + esc(estado.nome) : "") + "!";
+  }
+  function barra(feito, andamento) {
+    return '<div class="barra" role="progressbar" aria-valuenow="' + feito + '" aria-valuemin="0" aria-valuemax="100">' +
+      (andamento ? '<div class="andamento" style="width:' + Math.min(100, feito + andamento) + '%"></div>' : "") +
+      '<div class="feito" style="width:' + feito + '%"></div></div>';
+  }
+
+  /* ---------- vista: painel ---------- */
+  function viewPainel() {
+    var concl = calcular(fracao);
+    var proj = calcular(fracaoProjecao);
+    var cursando = emAndamento();
+    var pFeito = pct(concl.feitoH, concl.exigH);
+    var pAnd = Math.min(100 - pFeito, pct(soma(cursando, "carga_horaria"), concl.exigH));
+    var obrig = C.disciplinas.filter(function (d) { return d.categoria === "obrigatoria"; });
+    var obrigOk = obrig.filter(function (d) { return status(d.codigo) === "concluida"; }).length;
+    var obrigAnd = obrig.filter(function (d) { return status(d.codigo) === "cursando"; }).length;
+    var pProj = pct(proj.feitoH, proj.exigH);
+
+    var kpis =
+      '<div class="kpi-grid">' +
+        '<div class="kpi">' +
+          '<div class="kpi-topo"><span class="kpi-ic">' + ic("livro") + "</span>Progresso da graduação</div>" +
+          '<div class="kpi-valor">' + pFeito + "%</div>" + barra(pFeito, pAnd) +
+          '<div class="legenda">' +
+            '<span><i class="ponto" style="background:var(--ok)"></i>Concluído ' + pFeito + "%</span>" +
+            '<span><i class="ponto" style="background:var(--and)"></i>Cursando ' + pAnd + "%</span>" +
+            '<span><i class="ponto" style="background:var(--borda)"></i>Faltante ' + Math.max(0, 100 - pFeito - pAnd) + "%</span>" +
+          "</div></div>" +
+        kpiCard("horas", "Carga horária", arred(concl.feitoH) + ' <small>/ ' + concl.exigH + " h</small>",
+          "faltam " + Math.max(0, arred(concl.exigH - concl.feitoH)) + " h · " + arred(concl.feitoC) + " / " + concl.exigC + " créditos") +
+        kpiCard("grade", "Disciplinas obrigatórias", obrigOk + ' <small>/ ' + obrig.length + "</small>",
+          obrigAnd ? '<span class="mais">' + obrigAnd + " em andamento</span>" : "nenhuma em andamento") +
+        kpiCard("plano", "Com o plano atual", pProj + "%",
+          pProj > pFeito ? '<span class="mais">+' + (pProj - pFeito) + "%</span> se cumprir o planejamento" : "monte o planejamento para ver a projeção") +
+      "</div>";
+
+    var acoes =
+      '<div class="acao-grid">' +
+        acaoCard("c1", "check", "grade", "Marcar disciplinas cursadas", "Acompanhe a grade por período, veja requisitos e detalhes de cada disciplina.") +
+        acaoCard("c2", "plano", "planejamento", "Planejar próximos períodos", "Distribua as disciplinas nos próximos períodos com validação de requisitos.") +
+        acaoCard("c3", "horas", "horas", "Extensão e complementares", "Registre as horas já cumpridas de extensão e atividades complementares.") +
+      "</div>";
+
+    // Cursando agora
+    var listaCursando = cursando.length
+      ? cursando.map(function (d) {
+          return '<div class="lista-item"><span class="rot-per">' + (d.periodo ? d.periodo + "º" : "—") + "</span>" +
+            '<div class="li-corpo"><strong>' + esc(d.nome) + "</strong><small>" + esc(d.codigo) + " · " + d.creditos + " cr · " + d.carga_horaria + " h</small></div>" +
+            '<div class="li-acoes"><button type="button" class="btn pequeno" data-acao="detalhes" data-codigo="' + esc(d.codigo) + '">Detalhes</button>' +
+            '<button type="button" class="btn pequeno" data-acao="concluir" data-codigo="' + esc(d.codigo) + '">Concluir</button></div></div>';
+        }).join("")
+      : '<p class="vazio">Nenhuma disciplina marcada como "cursando". Abra a grade curricular e use o botão de status.</p>';
+
+    // Próximas disponíveis (requisitos cumpridos)
+    var disponiveis = C.disciplinas.filter(function (d) {
+      return !isAcum(d) && status(d.codigo) === "pendente" && d.categoria !== "optativa" && problemas(d, 0).length === 0;
+    }).sort(function (a, b) { return (a.periodo || 99) - (b.periodo || 99); });
+    var listaDisp = disponiveis.length
+      ? disponiveis.slice(0, 7).map(function (d) {
+          var plan = estado.plano[d.codigo];
+          return '<div class="lista-item"><span class="rot-per">' + (d.periodo ? d.periodo + "º" : "—") + "</span>" +
+            '<div class="li-corpo"><strong>' + esc(d.nome) + "</strong><small>" + esc(d.codigo) + " · " + d.creditos + " cr · " + d.carga_horaria + " h</small></div>" +
+            '<div class="li-acoes"><button type="button" class="btn pequeno" data-acao="detalhes" data-codigo="' + esc(d.codigo) + '">Detalhes</button>' +
+            (plan ? '<span class="chip">Período +' + plan + "</span>"
+                  : '<button type="button" class="btn pequeno" data-acao="planejar-rapido" data-codigo="' + esc(d.codigo) + '">Planejar</button>') +
+            "</div></div>";
+        }).join("")
+      : '<p class="vazio">Nada liberado no momento. Marque o que você já concluiu na grade curricular.</p>';
+
+    var duo =
+      '<div class="duo">' +
+        '<section class="bloco"><div class="bloco-topo"><div><h2>Cursando agora</h2><small>' + cursando.length + " em andamento</small></div>" +
+          '<button type="button" class="link" data-go="grade">Ver grade</button></div><div class="lista">' + listaCursando + "</div></section>" +
+        '<section class="bloco"><div class="bloco-topo"><div><h2>Disponíveis para cursar</h2><small>' + disponiveis.length + " com requisitos cumpridos</small></div>" +
+          '<button type="button" class="link" data-go="planejamento">Planejar</button></div><div class="lista">' + listaDisp + "</div></section>" +
+      "</div>";
+
+    var cats = '<section class="bloco" style="margin-top:14px"><div class="bloco-topo"><div><h2>Progresso por categoria</h2><small>Carga horária e créditos</small></div></div><div class="cat-grid">' +
+      concl.cats.map(function (c) {
+        var p = pct(c.feitoH, c.exigH);
+        return '<div class="cat"><div class="cat-topo"><strong>' + esc(c.nome) + "</strong><span>" + p + "%</span></div>" +
+          '<div class="barra fina"><div class="feito" style="width:' + p + '%"></div></div>' +
+          "<small>" + arred(c.feitoH) + " / " + c.exigH + " h · " + arred(c.feitoC) + " / " + c.exigC + " cr</small></div>";
+      }).join("") + "</div></section>";
+
+    var aviso = C.aviso ? '<div class="aviso">' + esc(C.aviso) + "</div>" : "";
+
+    return cabecalho(saudacao(), "Acompanhe seu progresso, planeje os próximos períodos e veja o que falta para se formar.",
+      irPara("grade", "Grade curricular") + irPara("horas", "Registrar horas") + irPara("planejamento", ic("plus") + " Planejar período", true)) +
+      aviso + kpis + acoes + duo + cats;
+  }
+  function kpiCard(icone, rotulo, valor, detalhe) {
+    return '<div class="kpi"><div class="kpi-topo"><span class="kpi-ic">' + ic(icone) + "</span>" + esc(rotulo) + "</div>" +
+      '<div class="kpi-valor">' + valor + '</div><div class="kpi-det">' + detalhe + "</div></div>";
+  }
+  function acaoCard(cor, icone, rota, titulo, desc) {
+    return '<button type="button" class="acao" data-go="' + rota + '"><div class="acao-img"><span class="acao-ic ' + cor + '">' + ic(icone) + "</span></div>" +
+      "<strong>" + esc(titulo) + '</strong><span class="desc">' + esc(desc) + "</span></button>";
+  }
+
+  /* ---------- vista: grade ---------- */
+  function cartao(d) {
+    var s = status(d.codigo);
+    var trava = !isAcum(d) && s === "pendente" && problemas(d, 0).length;
+    var controle = isAcum(d)
+      ? controleHoras(d)
+      : '<button type="button" class="chip st-' + s + '" data-acao="status" data-codigo="' + esc(d.codigo) +
+        '" title="Clique para alternar o status">' + ROTULO[s] + "</button>";
+    return '<article class="card st-' + s + '">' +
+      '<button type="button" class="card-main" data-acao="detalhes" data-codigo="' + esc(d.codigo) + '">' +
+        '<span class="cod">' + esc(d.codigo) + "</span>" +
+        "<strong>" + esc(d.nome) + "</strong>" +
+        '<span class="meta">' + d.creditos + " cr · " + d.carga_horaria + " h</span>" +
+      "</button>" +
+      '<div class="card-foot">' + controle +
+        (trava ? '<span class="trava" title="Há pré/co-requisitos pendentes">🔒 requisitos</span>' : "") +
+      "</div></article>";
+  }
+  function colunasGrade() {
+    var periodos = [], nomes = [];
+    C.disciplinas.forEach(function (d) {
+      if (d.periodo) { if (periodos.indexOf(d.periodo) < 0) periodos.push(d.periodo); }
+      else { var n = d.coluna || "Outras"; if (nomes.indexOf(n) < 0) nomes.push(n); }
+    });
+    periodos.sort(function (a, b) { return a - b; });
+    var cols = periodos.map(function (p) {
+      return { titulo: p + "º período", lista: C.disciplinas.filter(function (d) { return d.periodo === p; }) };
+    });
+    nomes.forEach(function (n) {
+      cols.push({ titulo: n, lista: C.disciplinas.filter(function (d) { return !d.periodo && (d.coluna || "Outras") === n; }) });
+    });
+    return cols;
+  }
+  function viewGrade() {
+    var cols = colunasGrade().map(function (c) {
+      var feitos = c.lista.filter(function (d) { return status(d.codigo) === "concluida"; });
+      return '<div class="coluna"><h3>' + esc(c.titulo) + "</h3>" +
+        '<div class="totais">' + feitos.length + "/" + c.lista.length + " · " +
+        soma(feitos, "creditos") + "/" + soma(c.lista, "creditos") + " cr · " +
+        soma(feitos, "carga_horaria") + "/" + soma(c.lista, "carga_horaria") + " h</div>" +
+        c.lista.map(cartao).join("") + "</div>";
+    }).join("");
+    return cabecalho("Grade curricular", "Clique no nome para ver detalhes e no botão de status para alternar entre pendente, cursando e concluída.", miniProgresso()) +
+      '<div class="colunas">' + cols + "</div>";
+  }
+
+  /* ---------- vista: planejamento ---------- */
+  function maiorPlano() {
+    var m = 0;
+    Object.keys(estado.plano).forEach(function (k) { if (estado.plano[k] > m) m = estado.plano[k]; });
+    return m;
+  }
+  function opcoesPeriodo(sel) {
+    var max = Math.min(MAX_PLANO, Math.max(4, maiorPlano() + 1));
+    var o = '<option value="">Planejar em…</option>';
+    for (var i = 1; i <= max; i++) {
+      o += '<option value="' + i + '"' + (sel === i ? " selected" : "") + ">Período +" + i + "</option>";
+    }
+    return o;
+  }
+  function cartaoPlanejado(d, p) {
+    var probs = problemas(d, p);
+    return '<article class="card">' +
+      '<button type="button" class="card-main" data-acao="detalhes" data-codigo="' + esc(d.codigo) + '">' +
+        '<span class="cod">' + esc(d.codigo) + "</span><strong>" + esc(d.nome) + "</strong>" +
+        '<span class="meta">' + d.creditos + " cr · " + d.carga_horaria + " h</span></button>" +
+      '<div class="card-foot"><select data-acao="planejar" data-codigo="' + esc(d.codigo) + '" aria-label="Mover ' + esc(d.nome) + '">' +
+        opcoesPeriodo(p) + '</select><button type="button" class="chip" data-acao="remover" data-codigo="' + esc(d.codigo) + '">Remover</button></div>' +
+      (probs.length ? '<ul class="problemas">' + probs.map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul>" : "") +
+      "</article>";
+  }
+  function viewPlano() {
+    var pendentes = C.disciplinas.filter(function (d) {
+      return !isAcum(d) && status(d.codigo) === "pendente" && !estado.plano[d.codigo];
+    });
+    var disponiveis = pendentes.length
+      ? pendentes.map(function (d) {
+          return '<article class="card"><button type="button" class="card-main" data-acao="detalhes" data-codigo="' + esc(d.codigo) + '">' +
+            '<span class="cod">' + esc(d.codigo) + "</span><strong>" + esc(d.nome) + "</strong>" +
+            '<span class="meta">' + d.creditos + " cr · " + d.carga_horaria + " h</span></button>" +
+            '<div class="card-foot"><select data-acao="planejar" data-codigo="' + esc(d.codigo) + '" aria-label="Planejar ' + esc(d.nome) + '">' +
+            opcoesPeriodo(0) + "</select></div></article>";
+        }).join("")
+      : '<p class="vazio">Nenhuma disciplina pendente fora do plano.</p>';
+
+    var n = Math.min(MAX_PLANO, Math.max(3, maiorPlano() + 1));
+    var cols = "";
+    for (var p = 1; p <= n; p++) {
+      var lista = C.disciplinas.filter(function (d) { return estado.plano[d.codigo] === p; });
+      var cred = soma(lista, "creditos");
+      var estouro = cred > estado.limite;
+      cols += '<div class="coluna' + (estouro ? " aviso-limite" : "") + '"><h3>Período +' + p + "</h3>" +
+        '<div class="totais">' + cred + " / " + estado.limite + " cr · " + soma(lista, "carga_horaria") + " h" +
+        (estouro ? " (acima do limite)" : "") + "</div>" +
+        (lista.length ? lista.map(function (d) { return cartaoPlanejado(d, p); }).join("") : '<p class="vazio">Vazio</p>') +
+        "</div>";
+    }
+    var proj = calcular(fracaoProjecao);
+    var topo =
+      '<div class="plano-topo">' +
+        '<label class="campo">Limite de créditos por período' +
+          '<input type="number" data-acao="limite" min="1" max="80" value="' + estado.limite + '"></label>' +
+        '<span class="pill">Projeção: <strong>' + pct(proj.feitoH, proj.exigH) + "%</strong> da graduação ao cumprir o plano</span>" +
+      "</div>";
+    return cabecalho("Planejamento", '"Período +1" é o próximo período após o atual; disciplinas "cursando" contam como período atual. Extensão e atividades complementares ficam na página própria.', miniProgresso()) +
+      topo +
+      '<div class="plano-layout">' +
+        '<div class="painel"><h3>Disponíveis para planejar</h3>' + disponiveis + "</div>" +
+        '<div class="colunas">' + cols + "</div>" +
+      "</div>";
+  }
+
+  /* ---------- vista: extensão e complementares ---------- */
+  function viewHoras() {
+    var itens = C.disciplinas.filter(isAcum);
+    var cards = itens.map(function (d) {
+      var h = estado.horas[d.codigo] || 0;
+      var p = pct(h, d.carga_horaria);
+      var s = status(d.codigo);
+      return '<article class="horas-card">' +
+        '<div class="hc-topo"><strong>' + esc(d.nome) + '</strong><span class="chip st-' + s + '">' + ROTULO[s] + "</span></div>" +
+        (d.obs ? '<p class="sub" style="color:var(--suave);font-size:.84rem">' + esc(d.obs) + "</p>" : "") +
+        '<div class="kpi-valor">' + h + ' <small>/ ' + d.carga_horaria + " h</small></div>" + barra(p, 0) +
+        '<div class="hc-linha">' + controleHoras(d) + "<span>" + p + "% · faltam " + (d.carga_horaria - h) + " h</span></div>" +
+      "</article>";
+    }).join("");
+    return cabecalho("Extensão e atividades complementares", "Registre as horas já cumpridas. O progresso entra automaticamente no cálculo da graduação.", miniProgresso()) +
+      '<div class="horas-grid">' + (cards || '<p class="vazio">Este currículo não tem componentes acumulativos.</p>') + "</div>";
+  }
+
+  /* ---------- vista: configurações ---------- */
+  function viewConfig() {
+    return cabecalho("Configurações", "Preferências e dados salvos neste navegador.") +
+      '<div class="cfg-grid">' +
+        '<section class="bloco"><div class="bloco-topo"><h2>Perfil</h2></div>' +
+          '<label class="campo">Seu nome (aparece na saudação do painel)<input type="text" data-acao="nome" maxlength="40" value="' + esc(estado.nome) + '"></label></section>' +
+        '<section class="bloco"><div class="bloco-topo"><h2>Planejamento</h2></div>' +
+          '<label class="campo">Limite de créditos por período<input type="number" data-acao="limite" min="1" max="80" value="' + estado.limite + '"></label></section>' +
+        '<section class="bloco"><div class="bloco-topo"><h2>Aparência</h2></div>' +
+          '<div class="cfg-acoes"><button type="button" class="btn" data-acao="tema" data-tema="light">' + ic("sun") + ' Claro</button>' +
+          '<button type="button" class="btn" data-acao="tema" data-tema="dark">' + ic("moon") + " Escuro</button>" +
+          '<button type="button" class="btn" data-acao="tema" data-tema="auto">Automático</button></div></section>' +
+        '<section class="bloco"><div class="bloco-topo"><h2>Seus dados</h2></div>' +
+          '<p class="nota">Tudo fica salvo apenas neste navegador. Exporte um backup para trocar de aparelho.</p>' +
+          '<div class="cfg-acoes"><button type="button" class="btn" data-acao="exportar">' + ic("download") + " Exportar progresso</button>" +
+          '<label class="btn" for="arquivo-importar">' + ic("upload") + " Importar progresso</label>" +
+          '<button type="button" class="btn perigo" data-acao="limpar">' + ic("trash") + " Limpar tudo</button></div></section>" +
+        '<section class="bloco"><div class="bloco-topo"><h2>Sobre os dados</h2></div>' +
+          '<p class="nota">' + esc(C.curso) + " · " + esc(C.instituicao || "") + "</p>" +
+          '<p class="nota">' + esc(C.aviso || "") + "</p></section>" +
+      "</div>";
+  }
+
+  /* ---------- modal de detalhes ---------- */
+  function chips(codigos) {
+    if (!codigos || !codigos.length) return "—";
+    return '<div class="lista-chips">' + codigos.map(function (c) {
+      var s = porCodigo[c] ? status(c) : "pendente";
+      return '<span class="chip st-' + s + '">' + esc(nomeCurto(c)) + " · " + ROTULO[s] + "</span>";
+    }).join("") + "</div>";
+  }
+  function abrirDetalhes(cod) {
+    var d = porCodigo[cod];
+    if (!d) return;
+    var libera = C.disciplinas.filter(function (x) { return (x.prerequisitos || []).indexOf(cod) >= 0; })
+      .map(function (x) { return x.codigo; });
+    var s = status(cod);
+    var controle = isAcum(d)
+      ? controleHoras(d)
+      : STATUS.map(function (st) {
+          return '<button type="button" class="btn" data-acao="status-modal" data-codigo="' + esc(cod) + '" data-status="' + st + '"' +
+            (st === s ? ' aria-pressed="true" style="border-color:var(--link);font-weight:600"' : "") + ">" + ROTULO[st] + "</button>";
+        }).join("");
+    var periodo = d.periodo ? d.periodo + "º período" : (d.coluna || "Sem período fixo");
+    var grupo = d.grupo && C.grupos && C.grupos[d.grupo]
+      ? "Escolha restrita: é exigida uma opção do grupo (" + C.grupos[d.grupo].creditos + " cr / " + C.grupos[d.grupo].horas + " h)"
+      : "";
+    var m = $("modal");
+    m.innerHTML =
+      '<h2 id="modal-titulo">' + esc(d.nome) + "</h2>" +
+      '<div class="sub">' + esc(d.codigo) + " · " + esc(catNome[d.categoria] || d.categoria) + "</div>" +
+      "<dl>" +
+        "<dt>Período sugerido</dt><dd>" + esc(periodo) + "</dd>" +
+        (d.eixo ? "<dt>Eixo</dt><dd>" + esc(d.eixo) + "</dd>" : "") +
+        "<dt>Créditos</dt><dd>" + d.creditos + "</dd>" +
+        "<dt>Carga horária</dt><dd>" + d.carga_horaria + " h</dd>" +
+        "<dt>Pré-requisitos</dt><dd>" + chips(d.prerequisitos) + "</dd>" +
+        "<dt>Co-requisitos</dt><dd>" + chips(d.corequisitos) + "</dd>" +
+        "<dt>Libera</dt><dd>" + chips(libera) + "</dd>" +
+        (grupo ? "<dt>Grupo</dt><dd>" + esc(grupo) + "</dd>" : "") +
+        (d.obs ? "<dt>Observações</dt><dd>" + esc(d.obs) + "</dd>" : "") +
+      "</dl>" +
+      '<div class="modal-acoes">' + controle + "</div>" +
+      '<div class="modal-acoes"><button type="button" class="btn" data-acao="fechar">Fechar</button></div>';
+    if (typeof m.showModal === "function") { if (!m.open) m.showModal(); } else m.setAttribute("open", "");
+  }
+  function fecharModal() {
+    var m = $("modal");
+    if (typeof m.close === "function") m.close(); else m.removeAttribute("open");
+  }
+
+  /* ---------- exportar / importar / limpar / tema ---------- */
+  function exportar() {
+    var dados = {
+      curriculo: C.id,
+      exportadoEm: new Date().toISOString(),
+      status: estado.status, plano: estado.plano, horas: estado.horas, limite: estado.limite, nome: estado.nome
+    };
+    var blob = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "progresso-" + C.id + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function importar(arquivo) {
+    if (!arquivo) return;
+    var leitor = new FileReader();
+    leitor.onload = function () {
+      try {
+        var dados = JSON.parse(leitor.result);
+        if (dados.curriculo && dados.curriculo !== C.id &&
+            !confirm("Este arquivo é de outro currículo (" + dados.curriculo + "). Importar mesmo assim?")) return;
+        if (!confirm("Substituir seu progresso atual pelo conteúdo do arquivo?")) return;
+        estado = normalizar(dados);
+        salvar();
+        renderTudo();
+      } catch (_) {
+        alert("Não foi possível ler o arquivo. Verifique se é um JSON exportado por este site.");
+      }
+    };
+    leitor.readAsText(arquivo);
+  }
+  function limpar() {
+    if (!confirm("Apagar todo o progresso e o planejamento deste navegador? Exporte um backup antes, se quiser.")) return;
+    estado = estadoVazio();
+    salvar();
+    renderTudo();
+  }
+  function setTema(t) {
+    try {
+      if (t === "light" || t === "dark") {
+        document.documentElement.setAttribute("data-tema", t);
+        localStorage.setItem("planejador-tema", t);
+      } else {
+        document.documentElement.removeAttribute("data-tema");
+        localStorage.removeItem("planejador-tema");
+      }
+    } catch (_) { /* ignora */ }
+  }
+
+  /* ---------- rotas e render geral ---------- */
+  var ROTAS = {
+    painel: { titulo: "Painel", icone: "painel" },
+    grade: { titulo: "Grade curricular", icone: "grade" },
+    planejamento: { titulo: "Planejamento", icone: "plano" },
+    horas: { titulo: "Extensão e complementares", icone: "horas" },
+    config: { titulo: "Configurações", icone: "config" }
+  };
+  var NAV = [
+    { r: "painel" },
+    { sec: "Currículo" },
+    { r: "grade" },
+    { r: "planejamento" },
+    { r: "horas" },
+    { sec: "Dados" },
+    { acao: "exportar", t: "Exportar progresso", i: "download" },
+    { label: "arquivo-importar", t: "Importar progresso", i: "upload" },
+    { r: "config" }
+  ];
+  function rota() {
+    var h = (location.hash || "#painel").slice(1);
+    return ROTAS[h] ? h : "painel";
+  }
+  function renderNav(atual) {
+    $("nav").innerHTML = NAV.map(function (n) {
+      if (n.sec) return '<p class="nav-sec">' + esc(n.sec) + "</p>";
+      if (n.r) {
+        var R = ROTAS[n.r];
+        return '<a class="nav-item" href="#' + n.r + '"' + (n.r === atual ? ' aria-current="page"' : "") + ">" + ic(R.icone) + esc(R.titulo) + "</a>";
+      }
+      if (n.acao) return '<button type="button" class="nav-item" data-acao="' + n.acao + '">' + ic(n.i) + esc(n.t) + "</button>";
+      return '<label class="nav-item" for="' + n.label + '">' + ic(n.i) + esc(n.t) + "</label>";
+    }).join("");
+  }
+  function renderTudo() {
+    var r = rota();
+    var rolagens = Array.prototype.map.call(document.querySelectorAll("#vista .colunas, #vista .painel"), function (el) {
+      return [el.scrollLeft, el.scrollTop];
+    });
+    var html = r === "painel" ? viewPainel() : r === "grade" ? viewGrade() : r === "planejamento" ? viewPlano() : r === "horas" ? viewHoras() : viewConfig();
+    $("vista").innerHTML = html;
+    Array.prototype.forEach.call(document.querySelectorAll("#vista .colunas, #vista .painel"), function (el, i) {
+      if (rolagens[i]) { el.scrollLeft = rolagens[i][0]; el.scrollTop = rolagens[i][1]; }
+    });
+    renderNav(r);
+    $("crumb").innerHTML = ic(ROTAS[r].icone) + esc(ROTAS[r].titulo);
+    document.title = ROTAS[r].titulo + " · Planejador Curricular";
+    fecharMenu();
+  }
+  function abrirMenu() { $("lateral").classList.add("aberto"); $("fundo-menu").classList.add("aberto"); }
+  function fecharMenu() { $("lateral").classList.remove("aberto"); $("fundo-menu").classList.remove("aberto"); }
+
+  /* ---------- eventos ---------- */
+  document.addEventListener("click", function (e) {
+    var go = e.target.closest("[data-go]");
+    if (go) { location.hash = "#" + go.getAttribute("data-go"); return; }
+
+    var el = e.target.closest("[data-acao]");
+    if (el) {
+      var acao = el.getAttribute("data-acao");
+      var cod = el.getAttribute("data-codigo");
+      if (acao === "detalhes") abrirDetalhes(cod);
+      else if (acao === "status") {
+        var prox = STATUS[(STATUS.indexOf(status(cod)) + 1) % STATUS.length];
+        setStatus(cod, prox);
+      } else if (acao === "status-modal") {
+        setStatus(cod, el.getAttribute("data-status"));
+        abrirDetalhes(cod);
+      } else if (acao === "concluir") setStatus(cod, "concluida");
+      else if (acao === "planejar-rapido") setPlano(cod, 1);
+      else if (acao === "remover") setPlano(cod, 0);
+      else if (acao === "fechar") fecharModal();
+      else if (acao === "exportar") exportar();
+      else if (acao === "limpar") limpar();
+      else if (acao === "tema") setTema(el.getAttribute("data-tema"));
+      else if (acao === "abrir-menu") abrirMenu();
+      else if (acao === "fechar-menu") fecharMenu();
+      return;
+    }
+    if (e.target === $("modal")) fecharModal(); // clique no fundo
+  });
+
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (!t || !t.getAttribute) return;
+    var acao = t.getAttribute("data-acao");
+    if (acao === "planejar") {
+      setPlano(t.getAttribute("data-codigo"), parseInt(t.value, 10) || 0);
+    } else if (acao === "horas") {
+      setHoras(t.getAttribute("data-codigo"), t.value);
+    } else if (acao === "limite") {
+      var v = Number(t.value);
+      if (v > 0 && v <= 80) { estado.limite = v; salvar(); renderTudo(); }
+    } else if (acao === "nome") {
+      estado.nome = String(t.value).trim().slice(0, 40);
+      salvar();
+    } else if (t.id === "arquivo-importar") {
+      importar(t.files[0]);
+      t.value = "";
+    }
+  });
+
+  window.addEventListener("hashchange", function () { renderTudo(); window.scrollTo(0, 0); });
+
+  /* ---------- início ---------- */
+  $("logo").innerHTML = ic("logo");
+  $("curso-ic").innerHTML = ic("livro");
+  $("curso-nome").textContent = C.curso;
+  $("curso-sub").textContent = C.instituicao || "";
+  $("btn-menu").innerHTML = ic("menu");
+  $("btn-fechar-menu").innerHTML = ic("x");
+  $("btn-exportar-lateral").innerHTML = ic("download") + " Exportar";
+  $("btn-tema-claro").innerHTML = ic("sun");
+  $("btn-tema-escuro").innerHTML = ic("moon");
+  renderTudo();
+})();
