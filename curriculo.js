@@ -83,11 +83,11 @@
       d("BQM101", "Bioquímica I FF", 1, 3, 45, OB),
       d("MAC108", "Cálculo para Farmácia", 1, 3, 45, OB),
       d("FFW111", "Farmacêutico e Sociedade", 1, 2, 30, OB),
-      d(QGER, "Química Geral", 1, 4, 60, OB),
+      d("IQG11A", "Química Geral", 1, 4, 60, OB),
 
       // ===== 2º período =====
       d("BQM103", "Bioquímica II", 2, 3, 45, OB, ["BQM101"]),
-      d(FQ1, "Físico-Química I", 2, 2, 30, OB, ["MAC108", QGER]),
+      d("IQF120", "Físico-Química I", 2, 2, 30, OB, ["MAC108", QGER]),
       d("CFF122", "Fisiologia Humana", 2, 6, 90, OB, ["BMW103", "BQM101"]),
       d("FFW121", "Políticas e Planejamento em Saúde Pública", 2, 2, 30, OB, ["FFW111"]),
       d("IQG122", "Química Inorgânica Estrutural FF", 2, 2, 30, OB, [QGER]),
@@ -96,7 +96,7 @@
       // ===== 3º período =====
       d("BMF310", "Farmacocinética e Farmacodinâmica Fundamental", 3, 4, 60, OB, ["CFF122"]),
       d("IQF232", "Físico-Química II", 3, 2, 30, OB, [FQ1]),
-      d(MESP, "Métodos Espectrométricos", 3, 3, 60, OB, ["IQO120"]),
+      d("IQO220", "Métodos Espectrométricos", 3, 3, 60, OB, ["IQO120"]),
       d("FFW231", "Farmácia Clínica", 3, 2, 30, OB, ["FFW111", "CFF122"]),
       d("FFW232", "Diagnóstico Laboratorial no Cuidado Farmacêutico", 3, 2, 30, OB, ["BQM103", "CFF122"]),
       d("IQA123", "Química Analítica Farmacêutica I", 3, 2, 30, OB, [QGER]),
