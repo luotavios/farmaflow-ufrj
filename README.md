@@ -69,7 +69,9 @@ Campos opcionais no último argumento: `grupo` (escolha restrita), `acumulativo:
 
 ## Regras do planejamento
 
-- "Período +1" é o próximo período após o atual; disciplinas "cursando" contam como período atual.
+- **Semestre atual**: escolha no topo do Planejamento (padrão `2026.2`). Os blocos futuros seguem a sequência da UFRJ a partir dele: `2027.1`, `2027.2`, `2028.1`, `2028.2`… O primeiro bloco mostra "Próximo CRID" e o último com disciplinas, "Previsão de Formatura".
+- **Nome do bloco**: clique no título para personalizar (Enter confirma, Esc cancela; vazio volta ao semestre automático).
+- Disciplinas "cursando" contam como o semestre atual. Por baixo, o plano continua salvo como bloco 1, 2, 3… e por isso dados antigos seguem compatíveis.
 - **Pré-requisito**: precisa estar concluído, cursando ou planejado em período anterior.
 - **Co-requisito**: pode estar no mesmo período, em período anterior ou já concluído.
 - **Limites de créditos por período**: máximo padrão **32** e mínimo **6** ("o mínimo permitido pela UFRJ é 6 créditos"). Os dois são editáveis na tela de Planejamento. Quem tinha o limite antigo (26) salvo é migrado para 32; limites personalizados são mantidos.

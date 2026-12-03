@@ -6,6 +6,7 @@
   var STATUS = ["pendente", "cursando", "concluida"];
   var ROTULO = { pendente: "Pendente", cursando: "Cursando", concluida: "Concluída" };
   var MAX_PLANO = 12;
+  var SEMESTRE_PADRAO = "2026.2"; // semestre letivo atual, até a pessoa escolher outro
   var LIMITE_PADRAO = C.limiteCreditosPeriodo || 32;   // máximo de créditos por período (UFRJ)
   var MINIMO_PADRAO = C.minCreditosPeriodo || 6;       // mínimo de créditos por período (UFRJ)
   var LIMITE_ANTIGO = 26;                              // padrão das versões anteriores do site
@@ -56,7 +57,7 @@
 
   /* ---------- estado e armazenamento ---------- */
   function estadoVazio() {
-    return { status: {}, plano: {}, horas: {}, limite: LIMITE_PADRAO, minimo: MINIMO_PADRAO, nome: "" };
+    return { status: {}, plano: {}, horas: {}, limite: LIMITE_PADRAO, minimo: MINIMO_PADRAO, nome: "", semestre: SEMESTRE_PADRAO, rotulos: {} };
   }
   function normalizar(e) {
     var r = estadoVazio();
@@ -81,6 +82,14 @@
     if (m >= 1 && m <= 80) r.minimo = Math.round(m);
     if (r.minimo > r.limite) r.minimo = Math.min(MINIMO_PADRAO, r.limite);
     if (typeof e.nome === "string") r.nome = e.nome.slice(0, 40);
+    // Semestre atual e nomes personalizados dos blocos (dados antigos sem esses campos usam o padrão).
+    if (typeof e.semestre === "string" && /^20\d\d\.[12]$/.test(e.semestre)) r.semestre = e.semestre;
+    if (e.rotulos && typeof e.rotulos === "object") {
+      Object.keys(e.rotulos).forEach(function (k) {
+        var n = Number(k), v = e.rotulos[k];
+        if (Number.isInteger(n) && n >= 1 && n <= MAX_PLANO && typeof v === "string" && v.trim()) r.rotulos[n] = v.trim().slice(0, 30);
+      });
+    }
     return r;
   }
   function carregar() {
@@ -292,7 +301,7 @@
           return '<div class="lista-item"><span class="rot-per">' + (d.periodo ? d.periodo + "º" : "—") + "</span>" +
             '<div class="li-corpo"><strong>' + esc(d.nome) + "</strong><small>" + esc(d.codigo) + " · " + d.creditos + " cr · " + d.carga_horaria + " h</small></div>" +
             '<div class="li-acoes"><button type="button" class="btn pequeno" data-acao="detalhes" data-codigo="' + esc(d.codigo) + '">Detalhes</button>' +
-            (plan ? '<span class="chip">Período +' + plan + "</span>"
+            (plan ? '<span class="chip">' + esc(rotuloBloco(plan)) + "</span>"
                   : '<button type="button" class="btn pequeno" data-acao="planejar-rapido" data-codigo="' + esc(d.codigo) + '">Planejar</button>') +
             "</div></div>";
         }).join("")
@@ -466,11 +475,33 @@
     Object.keys(estado.plano).forEach(function (k) { if (estado.plano[k] > m) m = estado.plano[k]; });
     return m;
   }
+  /* Nomes dos blocos futuros: o bloco n é o n-ésimo semestre letivo depois do atual (…2026.2 → 2027.1 → 2027.2 → 2028.1…). */
+  function semestreMais(sem, n) {
+    var a = String(sem).split("."), total = parseInt(a[0], 10) * 2 + (parseInt(a[1], 10) - 1) + n;
+    return Math.floor(total / 2) + "." + ((total % 2) + 1);
+  }
+  function rotuloBloco(p) { return estado.rotulos[p] || semestreMais(estado.semestre, p); }
+  function subtituloBloco(p) {
+    var s = [];
+    if (p === 1) s.push("Próximo CRID");
+    if (p === maiorPlano()) s.push("Previsão de Formatura");
+    return s.join(" · ");
+  }
+  function opcoesSemestre() {
+    var o = "";
+    for (var y = 2024; y <= 2034; y++) {
+      [1, 2].forEach(function (h) {
+        var v = y + "." + h;
+        o += '<option value="' + v + '"' + (v === estado.semestre ? " selected" : "") + ">" + v + "</option>";
+      });
+    }
+    return o;
+  }
   function opcoesPeriodo(sel) {
     var max = Math.min(MAX_PLANO, Math.max(4, maiorPlano() + 1));
     var o = '<option value="">Planejar em…</option>';
     for (var i = 1; i <= max; i++) {
-      o += '<option value="' + i + '"' + (sel === i ? " selected" : "") + ">Período +" + i + "</option>";
+      o += '<option value="' + i + '"' + (sel === i ? " selected" : "") + ">" + esc(rotuloBloco(i)) + "</option>";
     }
     return o;
   }
@@ -506,7 +537,8 @@
       var cred = soma(lista, "creditos");
       var estouro = cred > estado.limite;
       var abaixo = lista.length > 0 && cred < estado.minimo;
-      cols += '<div class="coluna' + (estouro || abaixo ? " aviso-limite" : "") + '"><h3>Período +' + p + "</h3>" +
+      cols += '<div class="coluna' + (estouro || abaixo ? " aviso-limite" : "") + '"><h3><button type="button" class="rotulo-bloco" data-acao="renomear-bloco" data-bloco="' + p + '" title="Clique para renomear este bloco" aria-label="Renomear ' + esc(rotuloBloco(p)) + '">' + esc(rotuloBloco(p)) + "</button></h3>" +
+        (subtituloBloco(p) ? '<small class="sub-bloco">' + subtituloBloco(p) + "</small>" : "") +
         '<div class="totais">' + cred + " cr (mín. " + estado.minimo + " · máx. " + estado.limite + ") · " + soma(lista, "carga_horaria") + " h</div>" +
         (abaixo ? '<p class="aviso-minimo" role="alert">O mínimo permitido pela UFRJ é ' + estado.minimo + " créditos por período. Este período soma " + cred + ".</p>" : "") +
         (estouro ? '<p class="aviso-minimo" role="alert">Acima do máximo de ' + estado.limite + " créditos por período (soma " + cred + ").</p>" : "") +
@@ -517,13 +549,15 @@
     var topo =
       '<div class="plano-topo">' +
         mascoteHTML("mini") +
+        '<label class="campo">Semestre atual' +
+          '<select data-acao="semestre" class="sel-semestre">' + opcoesSemestre() + "</select></label>" +
         '<label class="campo">Mínimo de créditos por período' +
           '<input type="number" data-acao="minimo" min="1" max="' + estado.limite + '" value="' + estado.minimo + '"></label>' +
         '<label class="campo">Máximo de créditos por período' +
           '<input type="number" data-acao="limite" min="' + estado.minimo + '" max="80" value="' + estado.limite + '"></label>' +
         '<span class="pill">Projeção: <strong>' + pct(proj.feitoH, proj.exigH) + "%</strong> da graduação ao cumprir o plano</span>" +
       "</div>";
-    return cabecalho("Planejamento", '"Período +1" é o próximo período após o atual; disciplinas "cursando" contam como período atual. Extensão e atividades complementares ficam na página própria.', miniProgresso()) +
+    return cabecalho("Planejamento", "Escolha seu semestre atual e planeje os semestres seguintes (por exemplo, " + semestreMais(estado.semestre, 1) + " é o próximo CRID); disciplinas “cursando” contam como o semestre atual. Clique no nome de um bloco para personalizá-lo. Extensão e atividades complementares ficam na página própria.", miniProgresso()) +
       topo +
       '<div class="plano-layout">' +
         '<div class="painel"><h3>Disponíveis para planejar</h3>' + disponiveis + "</div>" +
@@ -643,7 +677,8 @@
     var dados = {
       curriculo: C.id,
       exportadoEm: new Date().toISOString(),
-      status: estado.status, plano: estado.plano, horas: estado.horas, limite: estado.limite, minimo: estado.minimo, nome: estado.nome
+      status: estado.status, plano: estado.plano, horas: estado.horas, limite: estado.limite, minimo: estado.minimo, nome: estado.nome,
+      semestre: estado.semestre, rotulos: estado.rotulos
     };
     var blob = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
     var url = URL.createObjectURL(blob);
@@ -730,10 +765,10 @@
       var itens = C.disciplinas.filter(function (d) { return estado.plano[d.codigo] === p; });
       if (!itens.length) continue;
       var cred = soma(itens, "creditos");
-      if (cred < estado.minimo) lista.push("Período +" + p + ": " + cred + " cr, abaixo do mínimo de " + estado.minimo + " cr");
-      if (cred > estado.limite) lista.push("Período +" + p + ": " + cred + " cr, acima do máximo de " + estado.limite + " cr");
+      if (cred < estado.minimo) lista.push(rotuloBloco(p) + ": " + cred + " cr, abaixo do mínimo de " + estado.minimo + " cr");
+      if (cred > estado.limite) lista.push(rotuloBloco(p) + ": " + cred + " cr, acima do máximo de " + estado.limite + " cr");
       itens.forEach(function (d) {
-        problemas(d, p).forEach(function (m) { lista.push("Período +" + p + " · " + d.nome + ": " + m); });
+        problemas(d, p).forEach(function (m) { lista.push(rotuloBloco(p) + " · " + d.nome + ": " + m); });
       });
     }
     return lista;
@@ -835,6 +870,31 @@
   }
   function abrirMenu() { $("lateral").classList.add("aberto"); $("fundo-menu").classList.add("aberto"); }
   function fecharMenu() { $("lateral").classList.remove("aberto"); $("fundo-menu").classList.remove("aberto"); }
+
+  /* Renomear bloco: o título vira um campo de texto; Enter/saída confirma, Esc cancela, vazio volta ao nome automático. */
+  function editarRotulo(btn) {
+    var p = parseInt(btn.getAttribute("data-bloco"), 10);
+    var inp = document.createElement("input");
+    inp.type = "text"; inp.className = "rotulo-input"; inp.maxLength = 30; inp.value = rotuloBloco(p);
+    inp.setAttribute("aria-label", "Nome do bloco");
+    var fim = false;
+    function sair(salvarNome) {
+      if (fim) return; fim = true;
+      if (salvarNome) {
+        var v = inp.value.trim().slice(0, 30);
+        if (!v || v === semestreMais(estado.semestre, p)) delete estado.rotulos[p]; else estado.rotulos[p] = v;
+        salvar();
+      }
+      renderTudo();
+    }
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); sair(true); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); sair(false); }
+    });
+    inp.addEventListener("blur", function () { sair(true); });
+    btn.replaceWith(inp);
+    inp.focus(); inp.select();
+  }
 
   /* ---------- tour guiado (onboarding) ----------
    * Aparece sozinho só na primeira visita (flag "farmaflow_tour_concluido" no localStorage) e pode
@@ -1029,6 +1089,7 @@
       else if (acao === "planejar-rapido") setPlano(cod, 1);
       else if (acao === "periodo") alternarPeriodo(parseInt(el.getAttribute("data-periodo"), 10));
       else if (acao === "remover") setPlano(cod, 0);
+      else if (acao === "renomear-bloco") editarRotulo(el);
       else if (acao === "fechar") fecharModal();
       else if (acao === "exportar") exportar();
       else if (acao === "limpar") limpar();
@@ -1056,6 +1117,9 @@
     } else if (acao === "minimo") {
       var mn = Number(t.value);
       if (mn >= 1 && mn <= estado.limite) { estado.minimo = Math.round(mn); salvar(); }
+      renderTudo();
+    } else if (acao === "semestre") {
+      if (/^20\d\d\.[12]$/.test(t.value)) { estado.semestre = t.value; salvar(); }
       renderTudo();
     } else if (acao === "nome") {
       estado.nome = String(t.value).trim().slice(0, 40);
