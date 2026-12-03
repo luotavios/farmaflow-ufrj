@@ -836,6 +836,179 @@
   function abrirMenu() { $("lateral").classList.add("aberto"); $("fundo-menu").classList.add("aberto"); }
   function fecharMenu() { $("lateral").classList.remove("aberto"); $("fundo-menu").classList.remove("aberto"); }
 
+  /* ---------- tour guiado (onboarding) ----------
+   * Aparece sozinho só na primeira visita (flag "farmaflow_tour_concluido" no localStorage) e pode
+   * ser reaberto pelo botão "? Ajuda / Tutorial". Pular, Esc e "Começar!" gravam a flag.
+   * Cada passo leva para a página que explica e destaca a área com um spotlight.
+   */
+  var TOUR_KEY = "farmaflow_tour_concluido";
+  var PASSOS = [
+    { titulo: "Boas-vindas", rota: "painel", alvo: null,
+      texto: "Oi! Eu sou a Capivara do Fundão. Vou te mostrar rapidinho como montar sua grade da Farmácia UFRJ (matriz 2026) sem dor de cabeça." },
+    { titulo: "Status das matérias", rota: "grade", alvo: "#vista .colunas .coluna",
+      texto: "Clique em qualquer disciplina para alternar entre Pendente, Cursando e Concluída — ou use o botão no topo de cada período para concluir tudo de uma vez!" },
+    { titulo: "Planejamento e créditos", rota: "planejamento", alvo: "#vista .plano-topo",
+      texto: "Simule seus próximos semestres (2027.1, 2027.2...). Eu aviso na hora se faltar algum pré-requisito ou se você sair dos limites da UFRJ (mín. " +
+        MINIMO_PADRAO + " e máx. " + LIMITE_PADRAO + " créditos)." },
+    { titulo: "Progresso e backup", rota: "painel", alvo: "#vista .kpi-grid",
+      texto: "Acompanhe suas horas de extensão, estágios e optativas aqui em cima, e lembre-se de exportar seu backup em JSON quando quiser salvar em outro dispositivo!" }
+  ];
+  var tour = null; // { i, rotaOrigem, foco, timer } enquanto o tour está aberto
+  var OPCAO_SCROLL = { capture: true, passive: true };
+
+  function tourVisto() {
+    try { return localStorage.getItem(TOUR_KEY) === "true"; } catch (_) { return true; } // sem storage: não repete sozinho
+  }
+  function marcarTourVisto() {
+    try { localStorage.setItem(TOUR_KEY, "true"); } catch (_) { /* ignora */ }
+  }
+  function iniciarTour() {
+    if (tour) return;
+    fecharMenu();
+    if ($("modal").open) fecharModal();
+    tour = { i: 0, rotaOrigem: rota(), foco: document.activeElement, timer: null };
+    var el = document.createElement("div");
+    el.id = "tour";
+    el.className = "tour";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-modal", "true");
+    el.setAttribute("aria-labelledby", "tour-titulo");
+    el.innerHTML =
+      '<div class="tour-fundo" id="tour-fundo"></div>' +
+      '<div class="tour-spot" id="tour-spot"></div>' +
+      '<div class="tour-card" id="tour-card">' +
+        '<img class="tour-img" src="assets/mascote-padrao.png" alt="Capivara do Fundão, mascote do Planejador" width="64" height="64">' +
+        '<div class="tour-corpo">' +
+          '<div class="tour-topo"><span class="tour-passo" id="tour-passo"></span>' +
+            '<button type="button" class="tour-pular" data-tour="pular">Pular</button></div>' +
+          '<h2 id="tour-titulo"></h2><p id="tour-texto"></p>' +
+          '<div class="tour-rodape"><div class="tour-pontos" id="tour-pontos" aria-hidden="true"></div>' +
+            '<div class="tour-botoes"><button type="button" class="btn" data-tour="anterior" id="tour-anterior">Anterior</button>' +
+            '<button type="button" class="btn primario" data-tour="proximo" id="tour-proximo">Próximo</button></div></div>' +
+        "</div></div>";
+    document.body.appendChild(el);
+    el.addEventListener("click", cliqueTour);
+    document.addEventListener("keydown", teclaTour, true);
+    window.addEventListener("resize", posicionarTour);
+    window.addEventListener("scroll", posicionarTour, OPCAO_SCROLL);
+    mostrarPasso(0);
+  }
+  function fecharTour() {
+    if (!tour) return;
+    var t = tour;
+    tour = null;
+    clearTimeout(t.timer);
+    document.removeEventListener("keydown", teclaTour, true);
+    window.removeEventListener("resize", posicionarTour);
+    window.removeEventListener("scroll", posicionarTour, OPCAO_SCROLL);
+    var el = $("tour");
+    if (el) el.remove();
+    marcarTourVisto();
+    if (rota() !== t.rotaOrigem) location.hash = "#" + t.rotaOrigem; // volta para onde a pessoa estava
+    if (t.foco && t.foco !== document.body && document.contains(t.foco)) {
+      try { t.foco.focus({ preventScroll: true }); } catch (_) { /* ignora */ }
+    }
+  }
+  function mostrarPasso(i) {
+    tour.i = i;
+    var p = PASSOS[i];
+    $("tour-passo").textContent = "Passo " + (i + 1) + " de " + PASSOS.length;
+    $("tour-titulo").textContent = p.titulo;
+    $("tour-texto").textContent = p.texto;
+    $("tour-anterior").hidden = i === 0;
+    $("tour-proximo").textContent = i === PASSOS.length - 1 ? "Começar!" : "Próximo";
+    $("tour-pontos").innerHTML = PASSOS.map(function (_, k) { return '<span class="' + (k === i ? "ativo" : "") + '"></span>'; }).join("");
+    var mudou = rota() !== p.rota;
+    if (mudou) location.hash = "#" + p.rota;
+    clearTimeout(tour.timer);
+    tour.timer = setTimeout(function () {
+      if (!tour) return;
+      rolarAteAlvo();
+      posicionarTour();
+      try { $("tour-proximo").focus({ preventScroll: true }); } catch (_) { /* ignora */ }
+    }, mudou ? 160 : 0);
+  }
+  function alvoDoPasso() {
+    var p = PASSOS[tour.i];
+    return p.alvo ? document.querySelector(p.alvo) : null;
+  }
+  function rolarAteAlvo() {
+    var el = alvoDoPasso();
+    if (!el) return;
+    var r = el.getBoundingClientRect(), vh = window.innerHeight, dy = 0;
+    if (window.innerWidth < 700) dy = r.top - 72;                 // celular: alvo no alto, balão embaixo
+    else if (r.top < 24 || r.bottom > vh - 24) dy = r.top - 24;   // elemento alto: mostra o início
+    if (!dy) return;
+    var html = document.documentElement;
+    html.style.scrollBehavior = "auto";
+    window.scrollBy(0, dy);
+    html.style.scrollBehavior = "";
+  }
+  function posicionarTour() {
+    if (!tour) return;
+    var spot = $("tour-spot"), card = $("tour-card"), fundo = $("tour-fundo");
+    if (!spot || !card) return;
+    var vw = window.innerWidth, vh = window.innerHeight, m = 12, gap = 14, pad = 8;
+    var el = alvoDoPasso();
+    var r = el ? el.getBoundingClientRect() : null;
+    if (r && (r.width === 0 || r.height === 0)) r = null;
+    card.style.width = Math.min(400, vw - 2 * m) + "px";
+    var cw = card.offsetWidth, ch = card.offsetHeight;
+    function entre(v, a, b) { return Math.max(a, Math.min(v, b)); }
+
+    if (!r) { // sem destaque: balão centralizado sobre o fundo escurecido
+      spot.style.display = "none";
+      fundo.classList.add("escuro");
+      card.style.left = entre((vw - cw) / 2, m, vw) + "px";
+      card.style.top = entre((vh - ch) / 2, m, vh) + "px";
+      return;
+    }
+    fundo.classList.remove("escuro");
+    var top = Math.max(r.top - pad, m), bottom = Math.min(r.bottom + pad, vh - m);
+    var left = Math.max(r.left - pad, m), right = Math.min(r.right + pad, vw - m);
+    var x, y;
+    if (vw < 700) {                                   // celular: balão fixo embaixo
+      x = (vw - cw) / 2; y = vh - ch - m;
+      bottom = Math.min(bottom, y - 8);
+    } else if (bottom + gap + ch <= vh - m) {          // abaixo do destaque
+      y = bottom + gap; x = entre(left, m, vw - cw - m);
+    } else if (top - gap - ch >= m) {                  // acima
+      y = top - gap - ch; x = entre(left, m, vw - cw - m);
+    } else if (right + gap + cw <= vw - m) {           // à direita
+      x = right + gap; y = entre(top, m, vh - ch - m);
+    } else if (left - gap - cw >= m) {                 // à esquerda
+      x = left - gap - cw; y = entre(top, m, vh - ch - m);
+    } else { x = (vw - cw) / 2; y = vh - ch - m; }     // sem espaço: embaixo, sobre o destaque
+    if (bottom <= top) { top = Math.max(m, bottom - 40); }
+    spot.style.display = "block";
+    spot.style.top = top + "px";
+    spot.style.left = left + "px";
+    spot.style.width = Math.max(0, right - left) + "px";
+    spot.style.height = Math.max(0, bottom - top) + "px";
+    card.style.left = Math.max(m, x) + "px";
+    card.style.top = Math.max(m, y) + "px";
+  }
+  function cliqueTour(e) {
+    var b = e.target.closest("[data-tour]");
+    if (!b || !tour) return;
+    var a = b.getAttribute("data-tour");
+    if (a === "pular") fecharTour();
+    else if (a === "anterior") { if (tour.i > 0) mostrarPasso(tour.i - 1); }
+    else if (a === "proximo") { if (tour.i < PASSOS.length - 1) mostrarPasso(tour.i + 1); else fecharTour(); }
+  }
+  function teclaTour(e) {
+    if (!tour) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); fecharTour(); return; }
+    if (e.key !== "Tab") return;
+    var card = $("tour-card");
+    var f = Array.prototype.filter.call(card.querySelectorAll("button"), function (b) { return !b.hidden; });
+    if (!f.length) return;
+    var ini = f[0], fim = f[f.length - 1], at = document.activeElement;
+    if (!card.contains(at)) { e.preventDefault(); ini.focus(); }
+    else if (e.shiftKey && at === ini) { e.preventDefault(); fim.focus(); }
+    else if (!e.shiftKey && at === fim) { e.preventDefault(); ini.focus(); }
+  }
+
   /* ---------- eventos ---------- */
   document.addEventListener("click", function (e) {
     var go = e.target.closest("[data-go]");
@@ -862,6 +1035,7 @@
       else if (acao === "tema") setTema(el.getAttribute("data-tema"));
       else if (acao === "abrir-menu") abrirMenu();
       else if (acao === "fechar-menu") fecharMenu();
+      else if (acao === "tour") iniciarTour();
       return;
     }
     if (e.target === $("modal")) fecharModal(); // clique no fundo
@@ -892,7 +1066,13 @@
     }
   });
 
-  window.addEventListener("hashchange", function () { renderTudo(); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", function () {
+    renderTudo();
+    var html = document.documentElement; // volta ao topo sem animação (o tour depende da posição final)
+    html.style.scrollBehavior = "auto";
+    window.scrollTo(0, 0);
+    html.style.scrollBehavior = "";
+  });
 
   /* ---------- início ---------- */
   Object.keys(MASCOTES).forEach(function (k) { var i = new Image(); i.src = MASCOTES[k].src; });
@@ -906,4 +1086,5 @@
   $("btn-tema-claro").innerHTML = ic("sun");
   $("btn-tema-escuro").innerHTML = ic("moon");
   renderTudo();
+  if (!tourVisto()) setTimeout(iniciarTour, 700); // primeira visita: oferece o tour (dá para pular)
 })();
